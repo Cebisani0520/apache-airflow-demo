@@ -10,6 +10,91 @@ services:
       - postgres_data:/var/lib/postgresql/data
     ports:
       - "5432:5432"
+    networks:
+      - etl-net
 
+  # spark-master:
+  #   image: apache/spark:3.5.1
+  #   command: /opt/spark/bin/spark-class org.apache.spark.deploy.master.Master
+  #   environment:
+  #     - SPARK_MODE=master
+  #     - SPARK_MASTER_HOST=spark-master
+  #   volumes:
+  #     - ./data:/opt/airflow/data
+  #     - ./spark/jobs:/opt/spark-apps
+  #     # Make sure both output paths are available
+  #     - ./spark/jobs/output:/opt/spark-apps/output
+  #     - ./data/output:/opt/airflow/data/output
+  #   user: "root" # Run as root to avoid permission issues (for troubleshooting only)
+  #   ports:
+  #     - "7077:7077"
+  #     - "8080:8080"
+  #   networks:
+  #     - etl-net
+  #
+  # spark-worker:
+  #   image: apache/spark:3.5.1
+  #   command: /opt/spark/bin/spark-class org.apache.spark.deploy.worker.Worker spark://spark-master:7077
+  #   environment:
+  #     - SPARK_MODE=worker
+  #     - SPARK_MASTER_URL=spark://spark-master:7077
+  #     - SPARK_WORKER_CORES=2
+  #     - SPARK_WORKER_MEMORY=2g
+  #     # Add environment variables for troubleshooting
+  #     - SPARK_WORKER_OPTS="-Dlog4j.rootCategory=INFO,console"
+  #   volumes:
+  #     - ./data:/opt/airflow/data
+  #     - ./spark/jobs:/opt/spark-apps
+  #     # Make sure both output paths are available
+  #     - ./spark/jobs/output:/opt/spark-apps/output
+  #     - ./data/output:/opt/airflow/data/output
+  #   user: "root" # Run as root to avoid permission issues (for troubleshooting only)
+  #   depends_on:
+  #     - spark-master
+  #   networks:
+  #     - etl-net
+
+  airflow:
+    build: ./airflow
+    restart: always
+    depends_on:
+      - postgres
+      # - spark-master
+    env_file:
+      - .env
+    environment:
+      - AIRFLOW__CORE__EXECUTOR=LocalExecutor
+      - AIRFLOW__CORE__LOAD_EXAMPLES=False
+      - PYTHONPATH=/opt/airflow
+      - JAVA_HOME=/usr/lib/jvm/default-java
+    volumes:
+      - ./dags:/opt/airflow/dags
+      - ./spark/jobs:/opt/spark-apps
+      - ./data:/opt/airflow/data
+      # Make sure all paths are available
+      - ./spark/jobs/output:/opt/spark-apps/output
+      - ./data/output:/opt/airflow/data/output
+      # Add a shared /tmp volume for Spark
+      - airflow_tmp:/tmp
+    # Run as root to avoid permission issues
+    user: "root"
+    ports:
+      - "8085:8080"
+    networks:
+      - etl-net
+    command: >
+      bash -c "
+        airflow db migrate &&
+        # airflow connections delete spark_default || true &&
+        # We're not using Spark connection anymore, but keeping it for reference
+        # airflow connections add spark_default --conn-type spark --conn-host spark-master --conn-port 7077 --conn-extra '{\"master\": \"local[1]\"}' &&
+        airflow users create --username admin --password admin --firstname Admin --lastname User --role Admin --email admin@example.com || true &&
+        airflow webserver & airflow scheduler
+      "
 volumes:
   postgres_data:
+  airflow_tmp: # Shared volume for temporary files
+
+networks:
+  etl-net:
+    driver: bridge
